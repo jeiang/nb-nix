@@ -5,7 +5,7 @@ against a self-hosted NetBird server with an admin API token. There is no
 state file: every plan compares the declaration with the live server.
 
 Each nb-nix version is built for exactly one NetBird version (currently
-**0.81.4**) and refuses to talk to a server running another version unless
+**0.84.0**) and refuses to talk to a server running another version unless
 you pass `--ignore-version`.
 
 ## What it manages

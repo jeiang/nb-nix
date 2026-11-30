@@ -16,7 +16,7 @@ import (
 
 // PinnedVersion is the NetBird version nb-nix is built against. It must equal
 // the github.com/netbirdio/netbird requirement in go.mod (checked by a test).
-const PinnedVersion = "0.81.4"
+const PinnedVersion = "0.84.0"
 
 // Client sends JSON requests to one management server.
 type Client struct {
