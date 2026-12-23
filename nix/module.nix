@@ -33,7 +33,7 @@
     then map clean v
     else v;
 
-  prunable = ["posture_checks" "groups" "networks" "network_resources" "network_routers" "nameserver_groups" "policies" "setup_keys" "services" "service_users" "tokens"];
+  prunable = ["posture_checks" "groups" "dns_zones" "dns_records" "networks" "network_resources" "network_routers" "nameserver_groups" "policies" "setup_keys" "services" "service_users" "tokens"];
 
   sinkOption = what:
     lib.mkOption {
@@ -64,6 +64,8 @@
     revoked = optional t.bool "Whether the setup key is revoked.";
     sink = sinkOption "setup key";
   };
+
+  zoneExtra.options.records = objects gen.DNSRecordRequest "DNS records of this zone. For several addresses of one name, use one attribute per address and set `name` in each.";
 
   networkExtra.options = {
     resources = objects gen.NetworkResourceRequest "Network resources of this network.";
@@ -115,6 +117,7 @@ in {
     };
     posture_checks = objects gen.PostureCheckUpdate "Posture checks, by attribute handle.";
     groups = objects gen.GroupRequest "Groups. Leave `peers` unset to keep the live members.";
+    dns_zones = objects [gen.ZoneRequest zoneExtra] "DNS zones that NetBird itself answers, with their records.";
     networks = objects [gen.NetworkRequest networkExtra] "Networks with their resources and routers.";
     nameserver_groups = objects gen.NameserverGroupRequest "Nameserver groups.";
     policies = objects gen.PolicyCreate "Access control policies.";
@@ -157,6 +160,8 @@ in {
         else {inherit (cfg.account) settings;};
       posture_checks = lib.attrValues cfg.posture_checks;
       groups = lib.attrValues cfg.groups;
+      dns_zones = map (z: removeAttrs z ["records"]) (lib.attrValues cfg.dns_zones);
+      dns_records = children cfg.dns_zones "records" "zone";
       networks = map (n: removeAttrs n ["resources" "routers"]) (lib.attrValues cfg.networks);
       network_resources = children cfg.networks "resources" "network";
       network_routers = children cfg.networks "routers" "network";

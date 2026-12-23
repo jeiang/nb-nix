@@ -16,6 +16,7 @@ you pass `--ignore-version`.
 | `dns_settings` | DNS settings | singleton |
 | `posture_checks.<k>` | posture checks | name |
 | `groups.<k>` | groups | name |
+| `dns_zones.<k>` with `.records.<k>` | DNS zones and their records | name; records by zone + type + name, for A and AAAA also by address |
 | `networks.<k>` with `.resources.<k>` and `.routers.<k>` | networks, network resources, routing peers | name; resources by network + name; routers by network + peer or peer groups |
 | `nameserver_groups.<k>` | nameserver groups | name |
 | `policies.<k>` | access policies | name |
@@ -31,8 +32,8 @@ field that holds IDs in the API (groups, peers, posture checks, network
 resources, policy and service targets) takes **names** instead; nb-nix
 resolves them, including objects created in the same apply.
 
-Not managed: routes (use networks), identity providers, proxy tokens, DNS
-zones, cloud-only integrations.
+Not managed: routes (use networks), identity providers, proxy tokens, Agent
+Network, cloud-only integrations.
 
 ## Use
 
@@ -73,6 +74,9 @@ Commands: `status`, `import`, `plan [--rotate KIND/NAME] [--detailed-exitcode]`
 - **Group members:** leave `peers` unset to keep live membership (setup keys,
   user groups and JWT sync also assign peers). Declaring `peers` makes that
   list exact. Do not declare `peers` on groups you assign through users.
+- **DNS:** one name can have several addresses, so a changed A or AAAA address is
+  a new record. Set `netbird.prune.dns_records = true`, or the old one stays. The
+  server cannot change a zone's `domain`.
 - **Users** exist only after their first login and are matched by their
   NetBird user ID (`import` prints it; plans show the user's name beside it),
   so a public config need not contain email addresses. Declaring an ID that

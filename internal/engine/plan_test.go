@@ -235,6 +235,43 @@ func TestRotateSendsSecretOfUnchangedObject(t *testing.T) {
 	}
 }
 
+func TestDNSZonesAndRecords(t *testing.T) {
+	s := snapshot(t, map[string]string{
+		"groups":    `[{"id": "g1", "name": "admins", "issued": "api", "peers": [], "resources": []}]`,
+		"dns_zones": `[{"id": "z1", "name": "office", "domain": "office.test", "enabled": true, "enable_search_domain": false, "distribution_groups": ["g1"], "records": []}]`,
+		"dns_records": `[
+			{"_parent": "z1", "_parent_name": "office", "id": "r1", "name": "www.office.test", "type": "A", "content": "10.0.0.1", "ttl": 300},
+			{"_parent": "z1", "_parent_name": "office", "id": "r2", "name": "www.office.test", "type": "A", "content": "10.0.0.2", "ttl": 300},
+			{"_parent": "z1", "_parent_name": "office", "id": "r3", "name": "git.office.test", "type": "CNAME", "content": "www.office.test", "ttl": 300}
+		]`,
+	})
+	zone := `"dns_zones": [{"name": "office", "domain": "office.test", "distribution_groups": ["admins"]}]`
+	ops := func(records string) string {
+		var out []string
+		for _, op := range mustPlan(t, s, desired(t, `{"prune": {"dns_records": true}, `+zone+`, "dns_records": [`+records+`]}`)).Ops {
+			out = append(out, op.Action+" "+op.Key)
+		}
+		return strings.Join(out, ", ")
+	}
+	www1 := `{"zone": "office", "name": "www.office.test", "type": "A", "content": "10.0.0.1", "ttl": 300}`
+	www2 := strings.Replace(www1, "10.0.0.1", "10.0.0.2", 1)
+	git := `{"zone": "office", "name": "git.office.test", "type": "CNAME", "content": "www.office.test", "ttl": 300}`
+	for name, c := range map[string]struct{ records, want string }{
+		"live state":        {www1 + "," + www2 + "," + git, ""},
+		"changed address":   {www1 + "," + strings.Replace(www2, "10.0.0.2", "10.0.0.3", 1) + "," + git, "delete office/A/www.office.test/10.0.0.2, create office/A/www.office.test/10.0.0.3"},
+		"changed target":    {www1 + "," + www2 + "," + strings.Replace(git, "www.office.test", "vcs.office.test", 1), "update office/CNAME/git.office.test"},
+		"address to CNAME":  {strings.Replace(git, "git.office.test", "www.office.test", 1) + "," + git, "delete office/A/www.office.test/10.0.0.1, delete office/A/www.office.test/10.0.0.2, create office/CNAME/www.office.test"},
+		"changed ttl alone": {strings.Replace(www1, "300", "60", 1) + "," + www2 + "," + git, "update office/A/www.office.test/10.0.0.1"},
+	} {
+		if got := ops(c.records); got != c.want {
+			t.Errorf("%s: got %q, want %q", name, got, c.want)
+		}
+	}
+	if _, err := MakePlan(s, desired(t, `{"dns_zones": [{"name": "office", "domain": "other.test"}]}`)); err == nil || !strings.Contains(err.Error(), "domain") {
+		t.Errorf("a changed zone domain must fail the plan, got %v", err)
+	}
+}
+
 func TestSetupKeyImmutableChangeReplaces(t *testing.T) {
 	s := liveSnapshot(t)
 	p := mustPlan(t, s, desired(t, `{"setup_keys": [{"name": "servers", "type": "one-off", "auto_groups": ["servers"], "sink": {"command": ["true"]}}]}`))

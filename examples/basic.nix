@@ -24,6 +24,17 @@ in {
       checks.nb_version_check.min_version = "0.60.0";
     };
 
+    dns_zones.office = {
+      domain = "office.example.com";
+      enable_search_domain = false;
+      distribution_groups = [nb.groups.admins.name];
+      records."wiki.office.example.com" = {
+        type = "A";
+        content = "192.168.1.10";
+        ttl = 300;
+      };
+    };
+
     networks.home = {
       description = "Home LAN";
       resources.lan = {

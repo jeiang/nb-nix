@@ -13,6 +13,8 @@ import (
 var responseTypes = map[string]reflect.Type{
 	"posture_checks":    reflect.TypeFor[api.PostureCheck](),
 	"groups":            reflect.TypeFor[api.Group](),
+	"dns_zones":         reflect.TypeFor[api.Zone](),
+	"dns_records":       reflect.TypeFor[api.DNSRecord](),
 	"networks":          reflect.TypeFor[api.Network](),
 	"network_resources": reflect.TypeFor[api.NetworkResource](),
 	"network_routers":   reflect.TypeFor[api.NetworkRouter](),

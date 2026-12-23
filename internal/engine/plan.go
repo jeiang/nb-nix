@@ -121,8 +121,12 @@ func MakePlan(snap *Snapshot, want *Desired) (*Plan, error) {
 	errs := checkRotate(want)
 	for _, k := range Kinds {
 		ops, dels, unmanaged, kindErrs := planKind(k, snap, want)
+		if k.DeleteFirst {
+			p.Ops = append(p.Ops, dels...)
+		} else {
+			deletes = append(dels, deletes...) // reverse kind order
+		}
 		p.Ops = append(p.Ops, ops...)
-		deletes = append(dels, deletes...) // reverse kind order
 		p.Unmanaged = append(p.Unmanaged, unmanaged...)
 		errs = append(errs, kindErrs...)
 	}

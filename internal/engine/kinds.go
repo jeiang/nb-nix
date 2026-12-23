@@ -89,6 +89,9 @@ type Kind struct {
 	Keep     []string
 	NoCreate bool
 	NoDelete bool
+	// DeleteFirst kinds delete before they create: the server refuses a new
+	// object while the one it takes over from still exists.
+	DeleteFirst bool
 	// Quiet kinds do not list undeclared live objects in plans.
 	Quiet bool
 }
@@ -136,6 +139,15 @@ func idsOf(v any) any {
 		}
 	}
 	return out
+}
+
+// recordKey includes the address of an A or AAAA record: one name can have several.
+func recordKey(d Doc) string {
+	key := str(d["zone"]) + "/" + str(d["type"]) + "/" + str(d["name"])
+	if t := str(d["type"]); t == "A" || t == "AAAA" {
+		key += "/" + str(d["content"])
+	}
+	return key
 }
 
 func resourceKind(parent Doc) string {
@@ -199,7 +211,8 @@ func userRisky(old, new Doc) []string {
 }
 
 // Kinds lists every managed kind in apply order: an object is created or
-// updated after everything it can reference. Deletes run in reverse order.
+// updated after everything it can reference. Deletes run last, in reverse
+// order, except those of DeleteFirst kinds.
 var Kinds = []*Kind{
 	{
 		Name:       "posture_checks",
@@ -231,6 +244,32 @@ var Kinds = []*Kind{
 			}
 			return nil
 		},
+	},
+	{
+		Name:       "dns_zones",
+		ReqType:    reflect.TypeFor[api.ZoneRequest](),
+		Collection: collection("/dns/zones"),
+		Item:       item("/dns/zones"),
+		Refs:       []Ref{{Path: "distribution_groups[]", Kind: "groups"}},
+		Key:        nameKey,
+		Check: func(_, old, new Doc) []string {
+			if changed(old, new, "domain") {
+				return []string{"the server cannot change a zone's domain; declare a new zone and remove this one"}
+			}
+			return nil
+		},
+	},
+	{
+		Name:        "dns_records",
+		Parent:      "dns_zones",
+		ParentField: "zone",
+		ChildField:  "records",
+		ReqType:     reflect.TypeFor[api.DNSRecordRequest](),
+		Collection:  func(p string) string { return "/dns/zones/" + p + "/records" },
+		Item:        func(p, id string) string { return "/dns/zones/" + p + "/records/" + id },
+		DesiredOnly: []string{"zone"},
+		Key:         recordKey,
+		DeleteFirst: true,
 	},
 	{
 		Name:       "networks",

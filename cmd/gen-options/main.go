@@ -21,6 +21,7 @@ var roots = []string{
 	"AccountSettings", "DNSSettings", "PostureCheckUpdate", "GroupRequest", "NetworkRequest",
 	"NetworkResourceRequest", "NetworkRouterRequest", "NameserverGroupRequest", "PolicyCreate",
 	"CreateSetupKeyRequest", "ServiceRequest", "PeerRequest", "UserRequest",
+	"ZoneRequest", "DNSRecordRequest",
 }
 
 // hidden properties cannot be declared: server-managed, read-only, or set elsewhere.

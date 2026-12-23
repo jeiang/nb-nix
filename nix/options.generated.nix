@@ -95,6 +95,14 @@ in rec {
       usage_limit = opt (t.int) "A number of times this key can be used. The value of 0 indicates the unlimited usage.";
     };
   };
+  DNSRecordRequest = {
+    options = {
+      content = opt (t.str) "DNS record content (IP address for A/AAAA, domain for CNAME)";
+      name = opt (t.str) "FQDN for the DNS record. Must be a subdomain within or match the zone's domain.";
+      ttl = opt (t.int) "Time to live in seconds";
+      type = opt (t.enum ["A" "AAAA" "CNAME"]) "DNSRecordType";
+    };
+  };
   DNSSettings = {
     options = {
       disabled_management_groups = opt (t.listOf (t.str)) "Groups whose DNS management is disabled";
@@ -337,6 +345,15 @@ in rec {
       auto_groups = opt (t.listOf (t.str)) "Group IDs to auto-assign to peers registered by this user";
       is_blocked = opt (t.bool) "If set to true then user is blocked and can't use the system";
       role = opt (t.str) "User's NetBird account role";
+    };
+  };
+  ZoneRequest = {
+    options = {
+      distribution_groups = opt (t.listOf (t.str)) "Group IDs that defines groups of peers that will resolve this zone";
+      domain = opt (t.str) "Zone domain (FQDN)";
+      enable_search_domain = opt (t.bool) "Enable this zone as a search domain";
+      enabled = optDefault t.bool true "Zone status";
+      name = opt (t.str) "Zone name identifier";
     };
   };
 }
