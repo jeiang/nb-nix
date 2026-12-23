@@ -89,6 +89,17 @@ in {
       };
     };
 
+    # The secret is sent when the provider is created, or with `plan --rotate identity_providers/pocket-id`.
+    identity_providers.pocket-id = {
+      type = "pocketid";
+      issuer = "https://id.example.com";
+      client_id = "netbird";
+      client_secret_file = "/run/secrets/netbird-client-secret";
+    };
+
+    proxy_domains."apps.example.com".target_cluster = "proxy.example.com";
+    proxy_tokens.edge.sink.command = ["sops" "set" "--value-stdin" "secrets.yaml" ''["netbird"]["proxy-token"]''];
+
     services.grafana = {
       domain = "grafana.proxy.example.com";
       targets = [

@@ -53,7 +53,7 @@ func Import(w io.Writer, snap *Snapshot, server, version string) error {
 			case k.Name == "users":
 				attrs(out, k.Name)[slugs.slug(str(o.Raw["name"]))] = d
 			default:
-				attrs(out, k.Name)[slugs.slug(str(d["name"]))] = d
+				attrs(out, k.Name)[slugs.slug(k.Key(o.Named))] = d
 				if parents[k.Name] == nil {
 					parents[k.Name] = map[string]Doc{}
 				}

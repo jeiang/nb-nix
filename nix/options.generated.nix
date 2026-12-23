@@ -127,6 +127,15 @@ in rec {
       value_file = opt t.str "Path to a file holding the value (write-only; read at apply).";
     };
   };
+  IdentityProviderRequest = {
+    options = {
+      client_id = opt (t.str) "OAuth2 client ID";
+      client_secret_file = opt t.str "Path to a file holding the client_secret (write-only; read at apply).";
+      issuer = opt (t.str) "OIDC issuer URL";
+      name = opt (t.str) "Human-readable name for the identity provider";
+      type = opt (t.enum ["oidc" "zitadel" "entra" "google" "okta" "pocketid" "microsoft" "adfs"]) "IdentityProviderType";
+    };
+  };
   LinkAuthConfig = {
     options = {
       enabled = optDefault t.bool true "Whether link auth is enabled";
@@ -279,10 +288,22 @@ in rec {
       processes = opt (t.listOf (t.submodule Process)) "";
     };
   };
+  ProxyTokenRequest = {
+    options = {
+      expires_in = opt (t.int) "Token expiration in seconds (0 = never expires)";
+      name = opt (t.str) "Human-readable token name";
+    };
+  };
   Resource = {
     options = {
       id = opt (t.str) "ID of the resource";
       type = opt (t.enum ["host" "subnet" "domain" "peer"]) "Type of the resource";
+    };
+  };
+  ReverseProxyDomainRequest = {
+    options = {
+      domain = opt (t.str) "Domain name";
+      target_cluster = opt (t.str) "The proxy cluster this domain should be validated against";
     };
   };
   RulePortRange = {

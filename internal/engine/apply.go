@@ -124,6 +124,13 @@ func (a *applier) do(ctx context.Context, op *Op) error {
 		_, err := a.create(ctx, k, op)
 		return err
 	case "replace":
+		if k.DeleteFirst {
+			if err := a.c.Do(ctx, "DELETE", k.Item(op.Parent, op.LiveID), nil, nil); err != nil {
+				return err
+			}
+			_, err := a.create(ctx, k, op)
+			return err
+		}
 		if _, err := a.create(ctx, k, op); err != nil {
 			return err
 		}

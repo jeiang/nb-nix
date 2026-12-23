@@ -1,9 +1,15 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/jeiang/nb-nix/internal/nbapi"
 )
 
 // snapshot builds a Snapshot from raw API responses (JSON), as Fetch would.
@@ -269,6 +275,69 @@ func TestDNSZonesAndRecords(t *testing.T) {
 	}
 	if _, err := MakePlan(s, desired(t, `{"dns_zones": [{"name": "office", "domain": "other.test"}]}`)); err == nil || !strings.Contains(err.Error(), "domain") {
 		t.Errorf("a changed zone domain must fail the plan, got %v", err)
+	}
+}
+
+func TestIdentityProviders(t *testing.T) {
+	s := snapshot(t, map[string]string{"identity_providers": `[{"id": "pocketid-1", "type": "pocketid", "name": "Pocket ID", "issuer": "https://id.test", "client_id": "c1"}]`})
+	plan := func(fields string) (*Plan, error) {
+		return MakePlan(s, desired(t, `{"identity_providers": [{"name": "Pocket ID", `+fields+`}]}`))
+	}
+	if p, err := plan(`"type": "pocketid", "issuer": "https://id.test", "client_id": "c1", "client_secret_file": "/run/secret"`); err != nil || len(p.Ops) != 0 {
+		t.Errorf("live state: want no ops, got %+v, %v", p, err)
+	}
+	p, err := plan(`"client_id": "c2", "client_secret_file": "/run/secret"`)
+	if err != nil || len(p.Ops) != 1 || p.Ops[0].Action != "update" || p.Ops[0].SendSecrets || len(p.Risky()) != 1 {
+		t.Fatalf("changed client: want one risky update without the secret, got %+v, %v", p, err)
+	}
+	a := &applier{snap: s, created: map[string]map[string]string{}}
+	if body, err := a.body(KindByName("identity_providers"), &p.Ops[0], false); err != nil || body["client_secret"] != "" || body["client_secret_file"] != nil || body["type"] != "pocketid" {
+		t.Errorf("body must keep the live type and an empty secret, got %v, %v", body, err)
+	}
+	if _, err := plan(`"type": "oidc"`); err == nil {
+		t.Error("a changed type must fail the plan")
+	}
+	if p := mustPlan(t, s, desired(t, `{"prune": {"identity_providers": true}}`)); len(p.Ops) != 0 || !p.Unmanaged[0].Protected {
+		t.Errorf("a provider must never be deleted, got %+v", p)
+	}
+}
+
+func TestProxyDomainReplaceDeletesFirst(t *testing.T) {
+	s := snapshot(t, map[string]string{"proxy_domains": `[
+		{"id": "", "domain": "proxy.test", "type": "free", "validated": true},
+		{"id": "d1", "domain": "apps.test", "type": "custom", "target_cluster": "a.test", "validated": true}
+	]`})
+	p := mustPlan(t, s, desired(t, `{"prune": {"proxy_domains": true}, "proxy_domains": [{"domain": "apps.test", "target_cluster": "b.test"}]}`))
+	if len(p.Ops) != 1 || p.Ops[0].Action != "replace" || len(p.Unmanaged) != 0 {
+		t.Fatalf("want one replace and the cluster's own domain ignored, got %+v", p)
+	}
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		fmt.Fprint(w, `{"id": "d2"}`)
+	}))
+	defer srv.Close()
+	a := &applier{c: nbapi.New(srv.URL, "token"), snap: s, created: map[string]map[string]string{}}
+	if err := a.do(context.Background(), &p.Ops[0]); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(calls, ", "), "DELETE /api/reverse-proxies/domains/d1, POST /api/reverse-proxies/domains"; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+func TestRevokedAndExpiredProxyTokensAreAbsent(t *testing.T) {
+	s := snapshot(t, map[string]string{"proxy_tokens": `[
+		{"id": "t1", "name": "edge", "revoked": true, "created_at": "2026-01-01T00:00:00Z"},
+		{"id": "t2", "name": "edge", "revoked": false, "created_at": "2026-01-01T00:00:00Z", "expires_at": "2026-02-01T00:00:00Z"},
+		{"id": "t3", "name": "spare", "revoked": false, "created_at": "2026-01-01T00:00:00Z"}
+	]`})
+	p := mustPlan(t, s, desired(t, `{"proxy_tokens": [{"name": "edge", "sink": {"command": ["true"]}}, {"name": "spare"}]}`))
+	if len(p.Ops) != 1 || p.Ops[0].Action != "create" || p.Ops[0].Key != "edge" {
+		t.Fatalf("want only edge created, got %+v", p.Ops)
+	}
+	if _, err := MakePlan(s, desired(t, `{"proxy_tokens": [{"name": "edge"}]}`)); err == nil {
+		t.Error("creating a token without a sink must fail the plan")
 	}
 }
 

@@ -11,23 +11,26 @@ import (
 
 // responseTypes maps each kind to the API type the server returns for it.
 var responseTypes = map[string]reflect.Type{
-	"posture_checks":    reflect.TypeFor[api.PostureCheck](),
-	"groups":            reflect.TypeFor[api.Group](),
-	"dns_zones":         reflect.TypeFor[api.Zone](),
-	"dns_records":       reflect.TypeFor[api.DNSRecord](),
-	"networks":          reflect.TypeFor[api.Network](),
-	"network_resources": reflect.TypeFor[api.NetworkResource](),
-	"network_routers":   reflect.TypeFor[api.NetworkRouter](),
-	"nameserver_groups": reflect.TypeFor[api.NameserverGroup](),
-	"dns_settings":      reflect.TypeFor[api.DNSSettings](),
-	"policies":          reflect.TypeFor[api.Policy](),
-	"setup_keys":        reflect.TypeFor[api.SetupKey](),
-	"services":          reflect.TypeFor[api.Service](),
-	"peers":             reflect.TypeFor[api.Peer](),
-	"users":             reflect.TypeFor[api.User](),
-	"service_users":     reflect.TypeFor[api.User](),
-	"tokens":            reflect.TypeFor[api.PersonalAccessToken](),
-	"account":           reflect.TypeFor[api.Account](),
+	"posture_checks":     reflect.TypeFor[api.PostureCheck](),
+	"groups":             reflect.TypeFor[api.Group](),
+	"dns_zones":          reflect.TypeFor[api.Zone](),
+	"dns_records":        reflect.TypeFor[api.DNSRecord](),
+	"networks":           reflect.TypeFor[api.Network](),
+	"network_resources":  reflect.TypeFor[api.NetworkResource](),
+	"network_routers":    reflect.TypeFor[api.NetworkRouter](),
+	"nameserver_groups":  reflect.TypeFor[api.NameserverGroup](),
+	"dns_settings":       reflect.TypeFor[api.DNSSettings](),
+	"policies":           reflect.TypeFor[api.Policy](),
+	"setup_keys":         reflect.TypeFor[api.SetupKey](),
+	"identity_providers": reflect.TypeFor[api.IdentityProvider](),
+	"proxy_domains":      reflect.TypeFor[api.ReverseProxyDomain](),
+	"proxy_tokens":       reflect.TypeFor[api.ProxyToken](),
+	"services":           reflect.TypeFor[api.Service](),
+	"peers":              reflect.TypeFor[api.Peer](),
+	"users":              reflect.TypeFor[api.User](),
+	"service_users":      reflect.TypeFor[api.User](),
+	"tokens":             reflect.TypeFor[api.PersonalAccessToken](),
+	"account":            reflect.TypeFor[api.Account](),
 }
 
 // TestRequestFieldsComeBackFromServer guards read-merge-PUT: an update sends
@@ -35,9 +38,10 @@ var responseTypes = map[string]reflect.Type{
 // from the response. A NetBird upgrade that adds a request-only field fails
 // here instead of resetting that field on every apply.
 func TestRequestFieldsComeBackFromServer(t *testing.T) {
-	// Request fields the server does not return ("kind.path" -> reason). Empty
-	// for the pinned version.
-	writeOnly := map[string]string{}
+	// Request fields the server does not return ("kind.path" -> reason).
+	writeOnly := map[string]string{
+		"identity_providers.client_secret": "an empty value keeps the stored secret",
+	}
 	for _, k := range Kinds {
 		resp, ok := responseTypes[k.Name]
 		if !ok {

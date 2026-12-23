@@ -21,7 +21,7 @@ var roots = []string{
 	"AccountSettings", "DNSSettings", "PostureCheckUpdate", "GroupRequest", "NetworkRequest",
 	"NetworkResourceRequest", "NetworkRouterRequest", "NameserverGroupRequest", "PolicyCreate",
 	"CreateSetupKeyRequest", "ServiceRequest", "PeerRequest", "UserRequest",
-	"ZoneRequest", "DNSRecordRequest",
+	"ZoneRequest", "DNSRecordRequest", "IdentityProviderRequest", "ReverseProxyDomainRequest", "ProxyTokenRequest",
 }
 
 // hidden properties cannot be declared: server-managed, read-only, or set elsewhere.
@@ -32,9 +32,10 @@ var hidden = map[string]bool{
 
 // secrets are write-only values; the option takes a file path instead.
 var secrets = map[string]bool{
-	"PasswordAuthConfig.password": true,
-	"PINAuthConfig.pin":           true,
-	"HeaderAuthConfig.value":      true,
+	"PasswordAuthConfig.password":           true,
+	"PINAuthConfig.pin":                     true,
+	"HeaderAuthConfig.value":                true,
+	"IdentityProviderRequest.client_secret": true,
 }
 
 type schema = map[string]any

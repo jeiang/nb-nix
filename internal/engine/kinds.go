@@ -406,6 +406,54 @@ var Kinds = []*Kind{
 		},
 	},
 	{
+		Name:       "identity_providers",
+		ReqType:    reflect.TypeFor[api.IdentityProviderRequest](),
+		Collection: collection("/identity-providers"),
+		Item:       item("/identity-providers"),
+		Secrets:    []Secret{{Key: "client_secret"}},
+		Key:        nameKey,
+		// A user's ID contains the ID of their provider: deleting one locks its users out.
+		NoDelete: true,
+		Check: func(_, old, new Doc) []string {
+			if changed(old, new, "type") {
+				return []string{"the server cannot change a provider's type"}
+			}
+			return nil
+		},
+		Risky: func(old, new Doc) []string {
+			if changed(old, new, "issuer") || changed(old, new, "client_id") {
+				return []string{"changes where the provider's users sign in"}
+			}
+			return nil
+		},
+	},
+	{
+		Name:       "proxy_domains",
+		ReqType:    reflect.TypeFor[api.ReverseProxyDomainRequest](),
+		Collection: collection("/reverse-proxies/domains"),
+		Item:       item("/reverse-proxies/domains"),
+		Immutable:  []string{"target_cluster"},
+		// The others are the proxy clusters' own domains.
+		Skip:        func(raw Doc) bool { return str(raw["type"]) != string(api.ReverseProxyDomainTypeCustom) },
+		Key:         func(d Doc) string { return str(d["domain"]) },
+		DeleteFirst: true,
+	},
+	{
+		Name:        "proxy_tokens",
+		ReqType:     reflect.TypeFor[tokenDoc](),
+		Collection:  collection("/reverse-proxies/proxy-tokens"),
+		Item:        item("/reverse-proxies/proxy-tokens"),
+		DesiredOnly: []string{"sink"},
+		CreateOnly:  []string{"expires_in"},
+		Sink:        &Sink{Secret: "plain_token", ID: "id"},
+		// The server keeps listing revoked and expired tokens; a declared one needs a successor.
+		Skip: func(raw Doc) bool {
+			exp, err := time.Parse(time.RFC3339, str(raw["expires_at"]))
+			return boolAt(raw, "revoked") || (err == nil && time.Now().After(exp))
+		},
+		Key: nameKey,
+	},
+	{
 		Name:       "services",
 		ReqType:    reflect.TypeFor[api.ServiceRequest](),
 		Collection: collection("/reverse-proxies/services"),
@@ -566,8 +614,8 @@ type setupKeyDoc struct {
 	Revoked             bool     `json:"revoked"`
 }
 
-// tokenDoc is the managed view of a personal access token: tokens cannot be
-// updated, only created (with expires_in) and replaced.
+// tokenDoc is the managed view of a personal access or proxy token: tokens
+// cannot be updated, only created (with expires_in) and replaced.
 type tokenDoc struct {
 	Name string `json:"name"`
 }
