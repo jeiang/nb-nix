@@ -234,6 +234,48 @@ func TestPlanApplyCycle(t *testing.T) {
 		}
 	})
 
+	t.Run("zones, records, proxy tokens and identity providers", func(t *testing.T) {
+		tokenFile, secretFile := filepath.Join(t.TempDir(), "token"), filepath.Join(t.TempDir(), "secret")
+		if err := os.WriteFile(secretFile, []byte("client-secret\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// The server fetches the issuer's discovery document, so it must be a real one.
+		cfg := `{"prune": {"dns_records": true},
+			"groups": [{"name": "admins"}],
+			"dns_zones": [{"name": "office", "domain": "office.test", "enabled": true, "enable_search_domain": false, "distribution_groups": ["admins"]}],
+			"dns_records": [
+				{"zone": "office", "name": "www.office.test", "type": "A", "content": "10.0.0.1", "ttl": 300},
+				{"zone": "office", "name": "www.office.test", "type": "A", "content": "10.0.0.2", "ttl": 300},
+				{"zone": "office", "name": "git.office.test", "type": "CNAME", "content": "www.office.test", "ttl": 300}],
+			"proxy_tokens": [{"name": "edge", "expires_in": 0, "sink": {"command": ["sh", "-c", "cat > ` + tokenFile + `"], "format": "raw"}}],
+			"identity_providers": [{"name": "Google", "type": "oidc", "issuer": "https://accounts.google.com", "client_id": "c1", "client_secret_file": "` + secretFile + `"}]
+		}`
+		p := plan(t, c, cfg)
+		if p.Counts()["create"] != 6 {
+			t.Fatalf("want 6 creates, got:\n%s", describe(p))
+		}
+		if err := apply(t, c, p, false); err != nil {
+			t.Fatal(err)
+		}
+		requireNoChanges(t, c, cfg)
+		if b, err := os.ReadFile(tokenFile); err != nil || len(b) < 16 {
+			t.Fatalf("sink did not get the proxy token: %q, %v", b, err)
+		}
+
+		// www moves to a CNAME: the server accepts it only once both addresses are gone.
+		cfg = strings.Replace(cfg, `{"zone": "office", "name": "www.office.test", "type": "A", "content": "10.0.0.1", "ttl": 300},`, "", 1)
+		cfg = strings.Replace(cfg, `"name": "www.office.test", "type": "A", "content": "10.0.0.2"`, `"name": "www.office.test", "type": "CNAME", "content": "web.office.test"`, 1)
+		cfg = strings.Replace(cfg, `"client_id": "c1"`, `"client_id": "c2"`, 1)
+		p = plan(t, c, cfg)
+		if n := p.Counts(); n["delete"] != 2 || n["create"] != 1 || n["update"] != 1 {
+			t.Fatalf("want 2 deletes, 1 create and 1 update, got:\n%s", describe(p))
+		}
+		if err := apply(t, c, p, true); err != nil {
+			t.Fatal(err)
+		}
+		requireNoChanges(t, c, cfg)
+	})
+
 	t.Run("users are adopted by ID", func(t *testing.T) {
 		var member struct{ ID string }
 		if err := c.Do(ctx, "POST", "/users", map[string]any{

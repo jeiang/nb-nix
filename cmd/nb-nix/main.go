@@ -21,8 +21,8 @@ const usage = `nb-nix: declarative NetBird management settings
 Usage:
   nb-nix status  [--server URL]
   nb-nix import  [--server URL] [-o FILE]
-  nb-nix plan    -c DESIRED.json [-o PLAN.json] [--server URL] [--detailed-exitcode]
-  nb-nix apply   PLAN.json | -c DESIRED.json  [--allow-risky] [--rotate KIND/NAME]...
+  nb-nix plan    -c DESIRED.json [-o PLAN.json] [--rotate KIND/NAME]... [--server URL] [--detailed-exitcode]
+  nb-nix apply   PLAN.json | -c DESIRED.json [--rotate KIND/NAME]...  [--allow-risky]
 
 The API token comes from $NETBIRD_API_TOKEN or --token-file. The server
 defaults to $NETBIRD_SERVER, then the "server" of the desired state.
@@ -106,6 +106,10 @@ func run(ctx context.Context, args []string, stdout io.Writer) (int, error) {
 	fs := flag.NewFlagSet("nb-nix "+cmd, flag.ContinueOnError)
 	var c common
 	c.register(fs)
+	rotate := rotateFlag{}
+	if cmd == "plan" || cmd == "apply" {
+		fs.Var(rotate, "rotate", "send the secrets of KIND/NAME even if unchanged (repeatable)")
+	}
 	switch cmd {
 	case "status":
 		if err := fs.Parse(args); err != nil {
@@ -125,7 +129,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) (int, error) {
 		if err := fs.Parse(args); err != nil {
 			return 2, err
 		}
-		p, err := makePlan(ctx, &c, *desired)
+		p, err := makePlan(ctx, &c, *desired, rotate)
 		if err != nil {
 			return 1, err
 		}
@@ -142,8 +146,6 @@ func run(ctx context.Context, args []string, stdout io.Writer) (int, error) {
 	case "apply":
 		desired := fs.String("c", "", "plan and apply this desired-state JSON in one step")
 		allowRisky := fs.Bool("allow-risky", false, "make risky changes (deletes, replacements, address changes)")
-		rotate := rotateFlag{}
-		fs.Var(rotate, "rotate", "send the secrets of KIND/NAME even if unchanged (repeatable)")
 		if err := fs.Parse(args); err != nil {
 			return 2, err
 		}
@@ -151,10 +153,12 @@ func run(ctx context.Context, args []string, stdout io.Writer) (int, error) {
 		var err error
 		switch {
 		case *desired != "" && fs.NArg() == 0:
-			p, err = makePlan(ctx, &c, *desired)
+			p, err = makePlan(ctx, &c, *desired, rotate)
 			if err == nil {
 				p.Render(stdout)
 			}
+		case *desired == "" && fs.NArg() == 1 && len(rotate) > 0:
+			return 2, errors.New("a plan file is applied as it is; pass --rotate to plan instead")
 		case *desired == "" && fs.NArg() == 1:
 			p, err = readPlan(fs.Arg(0))
 		default:
@@ -171,7 +175,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) (int, error) {
 			fmt.Fprintln(stdout, "No changes.")
 			return 0, nil
 		}
-		return 0, engine.Apply(ctx, cl, p, engine.ApplyOptions{AllowRisky: *allowRisky, Rotate: rotate, Log: stdout})
+		return 0, engine.Apply(ctx, cl, p, engine.ApplyOptions{AllowRisky: *allowRisky, Log: stdout})
 	}
 	return 2, fmt.Errorf("unknown command %q\n\n%s", cmd, usage)
 }
@@ -224,7 +228,7 @@ func importCmd(ctx context.Context, c *common, out string, stdout io.Writer) err
 	return engine.Import(w, snap, server, version)
 }
 
-func makePlan(ctx context.Context, c *common, desiredPath string) (*engine.Plan, error) {
+func makePlan(ctx context.Context, c *common, desiredPath string, rotate rotateFlag) (*engine.Plan, error) {
 	if desiredPath == "" {
 		return nil, errors.New("-c DESIRED.json is required")
 	}
@@ -236,6 +240,7 @@ func makePlan(ctx context.Context, c *common, desiredPath string) (*engine.Plan,
 	if err != nil {
 		return nil, err
 	}
+	want.Rotate = rotate
 	cl, server, err := c.client(ctx, want.Server)
 	if err != nil {
 		return nil, err

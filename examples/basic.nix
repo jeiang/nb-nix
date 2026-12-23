@@ -24,6 +24,17 @@ in {
       checks.nb_version_check.min_version = "0.60.0";
     };
 
+    dns_zones.office = {
+      domain = "office.example.com";
+      enable_search_domain = false;
+      distribution_groups = [nb.groups.admins.name];
+      records."wiki.office.example.com" = {
+        type = "A";
+        content = "192.168.1.10";
+        ttl = 300;
+      };
+    };
+
     networks.home = {
       description = "Home LAN";
       resources.lan = {
@@ -77,6 +88,17 @@ in {
         format = "json";
       };
     };
+
+    # The secret is sent when the provider is created, or with `plan --rotate identity_providers/pocket-id`.
+    identity_providers.pocket-id = {
+      type = "pocketid";
+      issuer = "https://id.example.com";
+      client_id = "netbird";
+      client_secret_file = "/run/secrets/netbird-client-secret";
+    };
+
+    proxy_domains."apps.example.com".target_cluster = "proxy.example.com";
+    proxy_tokens.edge.sink.command = ["sops" "set" "--value-stdin" "secrets.yaml" ''["netbird"]["proxy-token"]''];
 
     services.grafana = {
       domain = "grafana.proxy.example.com";

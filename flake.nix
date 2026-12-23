@@ -5,7 +5,7 @@
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     # Must match the github.com/netbirdio/netbird version in go.mod (checked by checks.netbird-version).
     netbird-src = {
-      url = "github:netbirdio/netbird/v0.84.0";
+      url = "github:netbirdio/netbird/v0.85.2";
       flake = false;
     };
   };
@@ -45,7 +45,7 @@
         (pkgs.netbird.override {inherit componentName;}).overrideAttrs (_: {
           version = netbirdVersion;
           src = netbird-src // {name = "source";};
-          vendorHash = "sha256-PVwfCc3U3Px1IYafpkoC9GRdurwFlysmokO7IQWxbiE=";
+          vendorHash = "sha256-HooQ/3G0dgKlLw8aBdF4hznLjBC8DxdVw/4HJH8WPIE=";
           # nixpkgs' versionCheckHook expects the release version string.
           doInstallCheck = false;
         });
@@ -58,7 +58,7 @@
           root = ./.;
           fileset = lib.fileset.unions [./go.mod ./go.sum ./cmd ./internal];
         };
-        vendorHash = "sha256-LKdRYCwDvCR49GsG1IyFVeEGLs4Cjto6TQKMvKUEy2o=";
+        vendorHash = "sha256-+ag7PldRlBKtI7gHnadMT7sKX9DVZqDBLnWnpDN0JyM=";
         proxyVendor = true;
         # Only cmd/nb-nix installs a binary; the others are listed so their tests run.
         subPackages = ["cmd/nb-nix" "internal/engine" "internal/nbapi"];

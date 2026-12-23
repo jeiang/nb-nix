@@ -89,6 +89,9 @@ type Kind struct {
 	Keep     []string
 	NoCreate bool
 	NoDelete bool
+	// DeleteFirst kinds delete before they create: the server refuses a new
+	// object while the one it takes over from still exists.
+	DeleteFirst bool
 	// Quiet kinds do not list undeclared live objects in plans.
 	Quiet bool
 }
@@ -136,6 +139,15 @@ func idsOf(v any) any {
 		}
 	}
 	return out
+}
+
+// recordKey includes the address of an A or AAAA record: one name can have several.
+func recordKey(d Doc) string {
+	key := str(d["zone"]) + "/" + str(d["type"]) + "/" + str(d["name"])
+	if t := str(d["type"]); t == "A" || t == "AAAA" {
+		key += "/" + str(d["content"])
+	}
+	return key
 }
 
 func resourceKind(parent Doc) string {
@@ -199,7 +211,8 @@ func userRisky(old, new Doc) []string {
 }
 
 // Kinds lists every managed kind in apply order: an object is created or
-// updated after everything it can reference. Deletes run in reverse order.
+// updated after everything it can reference. Deletes run last, in reverse
+// order, except those of DeleteFirst kinds.
 var Kinds = []*Kind{
 	{
 		Name:       "posture_checks",
@@ -231,6 +244,32 @@ var Kinds = []*Kind{
 			}
 			return nil
 		},
+	},
+	{
+		Name:       "dns_zones",
+		ReqType:    reflect.TypeFor[api.ZoneRequest](),
+		Collection: collection("/dns/zones"),
+		Item:       item("/dns/zones"),
+		Refs:       []Ref{{Path: "distribution_groups[]", Kind: "groups"}},
+		Key:        nameKey,
+		Check: func(_, old, new Doc) []string {
+			if changed(old, new, "domain") {
+				return []string{"the server cannot change a zone's domain; declare a new zone and remove this one"}
+			}
+			return nil
+		},
+	},
+	{
+		Name:        "dns_records",
+		Parent:      "dns_zones",
+		ParentField: "zone",
+		ChildField:  "records",
+		ReqType:     reflect.TypeFor[api.DNSRecordRequest](),
+		Collection:  func(p string) string { return "/dns/zones/" + p + "/records" },
+		Item:        func(p, id string) string { return "/dns/zones/" + p + "/records/" + id },
+		DesiredOnly: []string{"zone"},
+		Key:         recordKey,
+		DeleteFirst: true,
 	},
 	{
 		Name:       "networks",
@@ -365,6 +404,54 @@ var Kinds = []*Kind{
 			}
 			return Doc{"revoked": boolAt(d, "revoked"), "auto_groups": groups}
 		},
+	},
+	{
+		Name:       "identity_providers",
+		ReqType:    reflect.TypeFor[api.IdentityProviderRequest](),
+		Collection: collection("/identity-providers"),
+		Item:       item("/identity-providers"),
+		Secrets:    []Secret{{Key: "client_secret"}},
+		Key:        nameKey,
+		// A user's ID contains the ID of their provider: deleting one locks its users out.
+		NoDelete: true,
+		Check: func(_, old, new Doc) []string {
+			if changed(old, new, "type") {
+				return []string{"the server cannot change a provider's type"}
+			}
+			return nil
+		},
+		Risky: func(old, new Doc) []string {
+			if changed(old, new, "issuer") || changed(old, new, "client_id") {
+				return []string{"changes where the provider's users sign in"}
+			}
+			return nil
+		},
+	},
+	{
+		Name:       "proxy_domains",
+		ReqType:    reflect.TypeFor[api.ReverseProxyDomainRequest](),
+		Collection: collection("/reverse-proxies/domains"),
+		Item:       item("/reverse-proxies/domains"),
+		Immutable:  []string{"target_cluster"},
+		// The others are the proxy clusters' own domains.
+		Skip:        func(raw Doc) bool { return str(raw["type"]) != string(api.ReverseProxyDomainTypeCustom) },
+		Key:         func(d Doc) string { return str(d["domain"]) },
+		DeleteFirst: true,
+	},
+	{
+		Name:        "proxy_tokens",
+		ReqType:     reflect.TypeFor[tokenDoc](),
+		Collection:  collection("/reverse-proxies/proxy-tokens"),
+		Item:        item("/reverse-proxies/proxy-tokens"),
+		DesiredOnly: []string{"sink"},
+		CreateOnly:  []string{"expires_in"},
+		Sink:        &Sink{Secret: "plain_token", ID: "id"},
+		// The server keeps listing revoked and expired tokens; a declared one needs a successor.
+		Skip: func(raw Doc) bool {
+			exp, err := time.Parse(time.RFC3339, str(raw["expires_at"]))
+			return boolAt(raw, "revoked") || (err == nil && time.Now().After(exp))
+		},
+		Key: nameKey,
 	},
 	{
 		Name:       "services",
@@ -504,6 +591,9 @@ var Kinds = []*Kind{
 			if !boolAt(old, "settings.groups_propagation_enabled") && boolAt(new, "settings.groups_propagation_enabled") {
 				r = append(r, "turning on groups propagation rewrites group memberships")
 			}
+			if changed(old, new, "settings.pq_mlkem_mode") && get(new, "settings.pq_mlkem_mode") == "strict" {
+				r = append(r, "settings.pq_mlkem_mode strict blocks all traffic to and from peers that do not run ML-KEM")
+			}
 			if changed(old, new, "settings.jwt_groups_enabled") {
 				r = append(r, "settings.jwt_groups_enabled turns the identity-provider group sync and the jwt_allow_groups login gate on or off")
 			}
@@ -524,8 +614,8 @@ type setupKeyDoc struct {
 	Revoked             bool     `json:"revoked"`
 }
 
-// tokenDoc is the managed view of a personal access token: tokens cannot be
-// updated, only created (with expires_in) and replaced.
+// tokenDoc is the managed view of a personal access or proxy token: tokens
+// cannot be updated, only created (with expires_in) and replaced.
 type tokenDoc struct {
 	Name string `json:"name"`
 }

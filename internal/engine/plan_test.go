@@ -1,9 +1,15 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/jeiang/nb-nix/internal/nbapi"
 )
 
 // snapshot builds a Snapshot from raw API responses (JSON), as Fetch would.
@@ -207,6 +213,131 @@ func TestRiskyAccountChanges(t *testing.T) {
 	settings := op.Body["settings"].(map[string]any)
 	if settings["metrics_push_enabled"] != true || settings["dns_domain"] != "mesh.test" {
 		t.Errorf("live settings dropped from body: %v", settings)
+	}
+	for mode, risky := range map[string]bool{"permissive": false, "strict": true} {
+		p := mustPlan(t, s, desired(t, `{"account": {"settings": {"pq_mlkem_mode": "`+mode+`"}}}`))
+		if len(p.Ops) != 1 || (len(p.Risky()) > 0) != risky {
+			t.Errorf("pq_mlkem_mode %s: want one change with risky %v, got %+v", mode, risky, p.Ops)
+		}
+	}
+}
+
+func TestRotateSendsSecretOfUnchangedObject(t *testing.T) {
+	s := snapshot(t, map[string]string{"services": `[{"id": "s1", "name": "app", "domain": "app.test", "enabled": true, "auth": {"password_auth": {"enabled": true}}}]`})
+	d := desired(t, `{"services": [{"name": "app", "auth": {"password_auth": {"enabled": true, "password_file": "/run/pw"}}}]}`)
+	if p := mustPlan(t, s, d); len(p.Ops) != 0 {
+		t.Fatalf("want no ops, got %+v", p.Ops)
+	}
+	d.Rotate = map[string]bool{"services/app": true}
+	op := opFor(mustPlan(t, s, d), "services", "app")
+	if op == nil || op.Action != "update" || !op.SendSecrets {
+		t.Fatalf("want an update that sends the secret, got %+v", op)
+	}
+	for _, entry := range []string{"services/other", "groups/app", "nope/app"} {
+		d.Rotate = map[string]bool{entry: true}
+		if _, err := MakePlan(s, d); err == nil {
+			t.Errorf("--rotate %s: want error", entry)
+		}
+	}
+}
+
+func TestDNSZonesAndRecords(t *testing.T) {
+	s := snapshot(t, map[string]string{
+		"groups":    `[{"id": "g1", "name": "admins", "issued": "api", "peers": [], "resources": []}]`,
+		"dns_zones": `[{"id": "z1", "name": "office", "domain": "office.test", "enabled": true, "enable_search_domain": false, "distribution_groups": ["g1"], "records": []}]`,
+		"dns_records": `[
+			{"_parent": "z1", "_parent_name": "office", "id": "r1", "name": "www.office.test", "type": "A", "content": "10.0.0.1", "ttl": 300},
+			{"_parent": "z1", "_parent_name": "office", "id": "r2", "name": "www.office.test", "type": "A", "content": "10.0.0.2", "ttl": 300},
+			{"_parent": "z1", "_parent_name": "office", "id": "r3", "name": "git.office.test", "type": "CNAME", "content": "www.office.test", "ttl": 300}
+		]`,
+	})
+	zone := `"dns_zones": [{"name": "office", "domain": "office.test", "distribution_groups": ["admins"]}]`
+	ops := func(records string) string {
+		var out []string
+		for _, op := range mustPlan(t, s, desired(t, `{"prune": {"dns_records": true}, `+zone+`, "dns_records": [`+records+`]}`)).Ops {
+			out = append(out, op.Action+" "+op.Key)
+		}
+		return strings.Join(out, ", ")
+	}
+	www1 := `{"zone": "office", "name": "www.office.test", "type": "A", "content": "10.0.0.1", "ttl": 300}`
+	www2 := strings.Replace(www1, "10.0.0.1", "10.0.0.2", 1)
+	git := `{"zone": "office", "name": "git.office.test", "type": "CNAME", "content": "www.office.test", "ttl": 300}`
+	for name, c := range map[string]struct{ records, want string }{
+		"live state":        {www1 + "," + www2 + "," + git, ""},
+		"changed address":   {www1 + "," + strings.Replace(www2, "10.0.0.2", "10.0.0.3", 1) + "," + git, "delete office/A/www.office.test/10.0.0.2, create office/A/www.office.test/10.0.0.3"},
+		"changed target":    {www1 + "," + www2 + "," + strings.Replace(git, "www.office.test", "vcs.office.test", 1), "update office/CNAME/git.office.test"},
+		"address to CNAME":  {strings.Replace(git, "git.office.test", "www.office.test", 1) + "," + git, "delete office/A/www.office.test/10.0.0.1, delete office/A/www.office.test/10.0.0.2, create office/CNAME/www.office.test"},
+		"changed ttl alone": {strings.Replace(www1, "300", "60", 1) + "," + www2 + "," + git, "update office/A/www.office.test/10.0.0.1"},
+	} {
+		if got := ops(c.records); got != c.want {
+			t.Errorf("%s: got %q, want %q", name, got, c.want)
+		}
+	}
+	if _, err := MakePlan(s, desired(t, `{"dns_zones": [{"name": "office", "domain": "other.test"}]}`)); err == nil || !strings.Contains(err.Error(), "domain") {
+		t.Errorf("a changed zone domain must fail the plan, got %v", err)
+	}
+}
+
+func TestIdentityProviders(t *testing.T) {
+	s := snapshot(t, map[string]string{"identity_providers": `[{"id": "pocketid-1", "type": "pocketid", "name": "Pocket ID", "issuer": "https://id.test", "client_id": "c1"}]`})
+	plan := func(fields string) (*Plan, error) {
+		return MakePlan(s, desired(t, `{"identity_providers": [{"name": "Pocket ID", `+fields+`}]}`))
+	}
+	if p, err := plan(`"type": "pocketid", "issuer": "https://id.test", "client_id": "c1", "client_secret_file": "/run/secret"`); err != nil || len(p.Ops) != 0 {
+		t.Errorf("live state: want no ops, got %+v, %v", p, err)
+	}
+	p, err := plan(`"client_id": "c2", "client_secret_file": "/run/secret"`)
+	if err != nil || len(p.Ops) != 1 || p.Ops[0].Action != "update" || p.Ops[0].SendSecrets || len(p.Risky()) != 1 {
+		t.Fatalf("changed client: want one risky update without the secret, got %+v, %v", p, err)
+	}
+	a := &applier{snap: s, created: map[string]map[string]string{}}
+	if body, err := a.body(KindByName("identity_providers"), &p.Ops[0], false); err != nil || body["client_secret"] != "" || body["client_secret_file"] != nil || body["type"] != "pocketid" {
+		t.Errorf("body must keep the live type and an empty secret, got %v, %v", body, err)
+	}
+	if _, err := plan(`"type": "oidc"`); err == nil {
+		t.Error("a changed type must fail the plan")
+	}
+	if p := mustPlan(t, s, desired(t, `{"prune": {"identity_providers": true}}`)); len(p.Ops) != 0 || !p.Unmanaged[0].Protected {
+		t.Errorf("a provider must never be deleted, got %+v", p)
+	}
+}
+
+func TestProxyDomainReplaceDeletesFirst(t *testing.T) {
+	s := snapshot(t, map[string]string{"proxy_domains": `[
+		{"id": "", "domain": "proxy.test", "type": "free", "validated": true},
+		{"id": "d1", "domain": "apps.test", "type": "custom", "target_cluster": "a.test", "validated": true}
+	]`})
+	p := mustPlan(t, s, desired(t, `{"prune": {"proxy_domains": true}, "proxy_domains": [{"domain": "apps.test", "target_cluster": "b.test"}]}`))
+	if len(p.Ops) != 1 || p.Ops[0].Action != "replace" || len(p.Unmanaged) != 0 {
+		t.Fatalf("want one replace and the cluster's own domain ignored, got %+v", p)
+	}
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		fmt.Fprint(w, `{"id": "d2"}`)
+	}))
+	defer srv.Close()
+	a := &applier{c: nbapi.New(srv.URL, "token"), snap: s, created: map[string]map[string]string{}}
+	if err := a.do(context.Background(), &p.Ops[0]); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(calls, ", "), "DELETE /api/reverse-proxies/domains/d1, POST /api/reverse-proxies/domains"; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+func TestRevokedAndExpiredProxyTokensAreAbsent(t *testing.T) {
+	s := snapshot(t, map[string]string{"proxy_tokens": `[
+		{"id": "t1", "name": "edge", "revoked": true, "created_at": "2026-01-01T00:00:00Z"},
+		{"id": "t2", "name": "edge", "revoked": false, "created_at": "2026-01-01T00:00:00Z", "expires_at": "2026-02-01T00:00:00Z"},
+		{"id": "t3", "name": "spare", "revoked": false, "created_at": "2026-01-01T00:00:00Z"}
+	]`})
+	p := mustPlan(t, s, desired(t, `{"proxy_tokens": [{"name": "edge", "sink": {"command": ["true"]}}, {"name": "spare"}]}`))
+	if len(p.Ops) != 1 || p.Ops[0].Action != "create" || p.Ops[0].Key != "edge" {
+		t.Fatalf("want only edge created, got %+v", p.Ops)
+	}
+	if _, err := MakePlan(s, desired(t, `{"proxy_tokens": [{"name": "edge"}]}`)); err == nil {
+		t.Error("creating a token without a sink must fail the plan")
 	}
 }
 
