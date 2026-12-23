@@ -23,6 +23,9 @@ func (p *Plan) Render(w io.Writer) {
 				fmt.Fprintf(w, "      %s: %s -> %s\n", c.Path, compact(c.Old), compact(c.New))
 			}
 		}
+		if op.SendSecrets {
+			fmt.Fprintln(w, "      sends the secrets from their files")
+		}
 		for _, r := range op.Risky {
 			fmt.Fprintf(w, "      ! %s\n", r)
 		}

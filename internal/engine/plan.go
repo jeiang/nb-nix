@@ -14,6 +14,8 @@ type Desired struct {
 	Server  string
 	Prune   map[string]bool
 	Objects map[string][]Doc
+	// Rotate holds "kind/key" entries whose secrets are sent even when nothing else changed.
+	Rotate map[string]bool
 }
 
 // ParseDesired reads the desired-state JSON.
@@ -81,7 +83,7 @@ type Op struct {
 	// Label is a readable name for objects keyed by an opaque ID (users).
 	Label string `json:"label,omitempty"`
 	// SendSecrets is set when an update must include write-only secrets
-	// (an auth method is being turned on).
+	// (an auth method is being turned on, or --rotate names the object).
 	SendSecrets bool `json:"send_secrets,omitempty"`
 }
 
@@ -116,7 +118,7 @@ func MakePlan(snap *Snapshot, want *Desired) (*Plan, error) {
 		return nil, err
 	}
 	var deletes []Op
-	var errs []string
+	errs := checkRotate(want)
 	for _, k := range Kinds {
 		ops, dels, unmanaged, kindErrs := planKind(k, snap, want)
 		p.Ops = append(p.Ops, ops...)
@@ -171,6 +173,14 @@ func planKind(k *Kind, snap *Snapshot, want *Desired) (ops, deletes []Op, unmana
 			for _, e := range checkErrs {
 				errs = append(errs, fmt.Sprintf("%s %q: %s", k.Name, key, e))
 			}
+			if want.Rotate[k.Name+"/"+key] {
+				if !ok {
+					op, ok = Op{
+						Kind: k.Name, Key: key, Action: "update", LiveID: o.ID, Parent: o.ParentID, Hash: o.Hash, Body: mergeFor(k, o.Named, d),
+					}, true
+				}
+				op.SendSecrets = true
+			}
 			if !ok && k.Renew != nil {
 				if reason := k.Renew(o.Raw, d); reason != "" {
 					op, ok = Op{
@@ -224,6 +234,29 @@ func planKind(k *Kind, snap *Snapshot, want *Desired) (ops, deletes []Op, unmana
 		}
 	}
 	return ops, deletes, unmanaged, errs
+}
+
+// checkRotate returns the --rotate entries that name no declared object with a secret file.
+func checkRotate(want *Desired) []string {
+	var errs []string
+	for entry := range want.Rotate {
+		kind, key, _ := strings.Cut(entry, "/")
+		found := false
+		if k := KindByName(kind); k != nil {
+			for _, d := range want.Objects[kind] {
+				for _, s := range k.Secrets {
+					walkObjects(d, parsePath(s.Container), func(m map[string]any) {
+						found = found || (k.Key(d) == key && str(m[s.Key+"_file"]) != "")
+					})
+				}
+			}
+		}
+		if !found {
+			errs = append(errs, fmt.Sprintf("--rotate %s: no declared object of that name has a secret file", entry))
+		}
+	}
+	sort.Strings(errs)
+	return errs
 }
 
 func declaredIn(want *Desired, kind, key string) bool {

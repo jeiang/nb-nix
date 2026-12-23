@@ -17,9 +17,7 @@ import (
 // ApplyOptions control apply.
 type ApplyOptions struct {
 	AllowRisky bool
-	// Rotate holds "kind/key" entries whose secrets are sent even when unchanged.
-	Rotate map[string]bool
-	Log    io.Writer
+	Log        io.Writer
 }
 
 // Apply makes the changes in p. It refuses a plan whose objects changed on
@@ -135,7 +133,7 @@ func (a *applier) do(ctx context.Context, op *Op) error {
 		}
 		return a.c.Do(ctx, "DELETE", k.Item(op.Parent, op.LiveID), nil, nil)
 	case "update":
-		body, err := a.body(k, op, op.SendSecrets || a.opts.Rotate[op.Kind+"/"+op.Key])
+		body, err := a.body(k, op, op.SendSecrets)
 		if err != nil {
 			return err
 		}

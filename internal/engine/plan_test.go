@@ -216,6 +216,25 @@ func TestRiskyAccountChanges(t *testing.T) {
 	}
 }
 
+func TestRotateSendsSecretOfUnchangedObject(t *testing.T) {
+	s := snapshot(t, map[string]string{"services": `[{"id": "s1", "name": "app", "domain": "app.test", "enabled": true, "auth": {"password_auth": {"enabled": true}}}]`})
+	d := desired(t, `{"services": [{"name": "app", "auth": {"password_auth": {"enabled": true, "password_file": "/run/pw"}}}]}`)
+	if p := mustPlan(t, s, d); len(p.Ops) != 0 {
+		t.Fatalf("want no ops, got %+v", p.Ops)
+	}
+	d.Rotate = map[string]bool{"services/app": true}
+	op := opFor(mustPlan(t, s, d), "services", "app")
+	if op == nil || op.Action != "update" || !op.SendSecrets {
+		t.Fatalf("want an update that sends the secret, got %+v", op)
+	}
+	for _, entry := range []string{"services/other", "groups/app", "nope/app"} {
+		d.Rotate = map[string]bool{entry: true}
+		if _, err := MakePlan(s, d); err == nil {
+			t.Errorf("--rotate %s: want error", entry)
+		}
+	}
+}
+
 func TestSetupKeyImmutableChangeReplaces(t *testing.T) {
 	s := liveSnapshot(t)
 	p := mustPlan(t, s, desired(t, `{"setup_keys": [{"name": "servers", "type": "one-off", "auto_groups": ["servers"], "sink": {"command": ["true"]}}]}`))

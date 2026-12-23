@@ -60,8 +60,8 @@ Start from the live server: `nb-nix import --server https://netbird.example.com 
 writes a module that declares the current state; a plan with it shows no
 changes. `examples/basic.nix` shows every kind.
 
-Commands: `status`, `import`, `plan [--detailed-exitcode]` (exit 2 when there
-are changes), `apply [--allow-risky] [--rotate KIND/NAME]`.
+Commands: `status`, `import`, `plan [--rotate KIND/NAME] [--detailed-exitcode]`
+(exit 2 when there are changes), `apply [--allow-risky]`.
 
 ## How changes are made
 
@@ -118,7 +118,7 @@ are changes), `apply [--allow-risky] [--rotate KIND/NAME]`.
 - **Reverse-proxy passwords, PINs and header values** take `*_file` options
   (for example `auth.password_auth.password_file`). The file is read only when
   the secret must be sent: on create, when the auth method is turned on, or
-  with `--rotate services/NAME`. Otherwise the server keeps its stored value.
+  with `plan --rotate services/NAME`. Otherwise the server keeps its stored value.
   nb-nix cannot detect a changed secret file; rotate explicitly.
 - **Tokens** (`service_users.<k>.tokens.<k>`) are created with `expires_in`
   days (default 365) and their value goes through `sink`, like setup keys.
