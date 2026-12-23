@@ -208,6 +208,12 @@ func TestRiskyAccountChanges(t *testing.T) {
 	if settings["metrics_push_enabled"] != true || settings["dns_domain"] != "mesh.test" {
 		t.Errorf("live settings dropped from body: %v", settings)
 	}
+	for mode, risky := range map[string]bool{"permissive": false, "strict": true} {
+		p := mustPlan(t, s, desired(t, `{"account": {"settings": {"pq_mlkem_mode": "`+mode+`"}}}`))
+		if len(p.Ops) != 1 || (len(p.Risky()) > 0) != risky {
+			t.Errorf("pq_mlkem_mode %s: want one change with risky %v, got %+v", mode, risky, p.Ops)
+		}
+	}
 }
 
 func TestSetupKeyImmutableChangeReplaces(t *testing.T) {

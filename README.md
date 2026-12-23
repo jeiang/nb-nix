@@ -94,7 +94,8 @@ are changes), `apply [--allow-risky] [--rotate KIND/NAME]`.
 - **Risky changes need `--allow-risky`:** deletes, setup key replacement,
   account `network_range`/`network_range_v6`/`dns_domain`, turning peer
   approval off, turning groups propagation on, turning `jwt_groups_enabled`
-  on or off (it also switches the `jwt_allow_groups` login gate), peer
+  on or off (it also switches the `jwt_allow_groups` login gate), setting
+  `pq_mlkem_mode` to `strict` (it cuts off peers that do not run ML-KEM), peer
   `ip`/`ipv6`, removing peers from a declared membership, revoking a setup
   key, user role changes, blocking a user, removing groups from a user.
 - **Apply is not transactional.** It stops at the first failure and reports

@@ -504,6 +504,9 @@ var Kinds = []*Kind{
 			if !boolAt(old, "settings.groups_propagation_enabled") && boolAt(new, "settings.groups_propagation_enabled") {
 				r = append(r, "turning on groups propagation rewrites group memberships")
 			}
+			if changed(old, new, "settings.pq_mlkem_mode") && get(new, "settings.pq_mlkem_mode") == "strict" {
+				r = append(r, "settings.pq_mlkem_mode strict blocks all traffic to and from peers that do not run ML-KEM")
+			}
 			if changed(old, new, "settings.jwt_groups_enabled") {
 				r = append(r, "settings.jwt_groups_enabled turns the identity-provider group sync and the jwt_allow_groups login gate on or off")
 			}
